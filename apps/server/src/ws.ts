@@ -116,6 +116,7 @@ import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import * as RelayClient from "@t3tools/shared/relayClient";
+import * as NetworkAuthorization from "./networkAuthorization/NetworkAuthorization.ts";
 const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -356,6 +357,10 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [WS_METHODS.subscribeServerConfig, AuthOrchestrationReadScope],
   [WS_METHODS.subscribeServerLifecycle, AuthOrchestrationReadScope],
   [WS_METHODS.subscribeAuthAccess, AuthAccessReadScope],
+  [WS_METHODS.networkAuthorizationGet, AuthOrchestrationReadScope],
+  [WS_METHODS.networkAuthorizationRespond, AuthOrchestrationOperateScope],
+  [WS_METHODS.networkAuthorizationReset, AuthOrchestrationOperateScope],
+  [WS_METHODS.subscribeNetworkAuthorization, AuthOrchestrationReadScope],
 ]);
 
 function toAuthAccessStreamEvent(
@@ -401,6 +406,7 @@ function toAuthAccessStreamEvent(
 const makeWsRpcLayer = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   previewAutomationBroker: PreviewAutomationBroker.PreviewAutomationBroker["Service"],
+  networkAuthorization: NetworkAuthorization.NetworkAuthorization["Service"],
 ) =>
   WsRpcGroup.toLayer(
     Effect.gen(function* () {
@@ -2079,6 +2085,26 @@ const makeWsRpcLayer = (
             }),
             { "rpc.aggregate": "auth" },
           ),
+        [WS_METHODS.networkAuthorizationGet]: (_input) =>
+          observeRpcEffect(WS_METHODS.networkAuthorizationGet, networkAuthorization.snapshot, {
+            "rpc.aggregate": "network-authorization",
+          }),
+        [WS_METHODS.networkAuthorizationRespond]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.networkAuthorizationRespond,
+            networkAuthorization.respond(input),
+            { "rpc.aggregate": "network-authorization" },
+          ),
+        [WS_METHODS.networkAuthorizationReset]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.networkAuthorizationReset,
+            networkAuthorization.reset(input.scope),
+            { "rpc.aggregate": "network-authorization" },
+          ),
+        [WS_METHODS.subscribeNetworkAuthorization]: (_input) =>
+          observeRpcStream(WS_METHODS.subscribeNetworkAuthorization, networkAuthorization.events, {
+            "rpc.aggregate": "network-authorization",
+          }),
       });
     }),
   );
@@ -2086,6 +2112,7 @@ const makeWsRpcLayer = (
 export const websocketRpcRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const previewAutomationBroker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+    const networkAuthorization = yield* NetworkAuthorization.NetworkAuthorization;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     return HttpRouter.add(
       "GET",
@@ -2106,7 +2133,7 @@ export const websocketRpcRouteLayer = Layer.unwrap(
           disableTracing: true,
         }).pipe(
           Effect.provide(
-            makeWsRpcLayer(session, previewAutomationBroker).pipe(
+            makeWsRpcLayer(session, previewAutomationBroker, networkAuthorization).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               Layer.provide(ProviderMaintenanceRunner.layer),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),

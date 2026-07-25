@@ -114,6 +114,12 @@ import {
   PreviewAutomationStreamEvent,
 } from "./previewAutomation.ts";
 import {
+  NetworkAuthorizationError,
+  NetworkAuthorizationResetInput,
+  NetworkAuthorizationRespondInput,
+  NetworkAuthorizationSnapshot,
+} from "./networkAuthorization.ts";
+import {
   ServerConfigStreamEvent,
   ServerConfig,
   ServerProviderUpdateError,
@@ -237,6 +243,10 @@ export const WS_METHODS = {
   subscribeServerConfig: "subscribeServerConfig",
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
+  networkAuthorizationGet: "networkAuthorization.get",
+  networkAuthorizationRespond: "networkAuthorization.respond",
+  networkAuthorizationReset: "networkAuthorization.reset",
+  subscribeNetworkAuthorization: "subscribeNetworkAuthorization",
 } as const;
 
 export const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -698,6 +708,34 @@ export const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess,
   stream: true,
 });
 
+export const WsNetworkAuthorizationGetRpc = Rpc.make(WS_METHODS.networkAuthorizationGet, {
+  payload: Schema.Struct({}),
+  success: NetworkAuthorizationSnapshot,
+  error: Schema.Union([NetworkAuthorizationError, EnvironmentAuthorizationError]),
+});
+
+export const WsNetworkAuthorizationRespondRpc = Rpc.make(WS_METHODS.networkAuthorizationRespond, {
+  payload: NetworkAuthorizationRespondInput,
+  success: NetworkAuthorizationSnapshot,
+  error: Schema.Union([NetworkAuthorizationError, EnvironmentAuthorizationError]),
+});
+
+export const WsNetworkAuthorizationResetRpc = Rpc.make(WS_METHODS.networkAuthorizationReset, {
+  payload: NetworkAuthorizationResetInput,
+  success: NetworkAuthorizationSnapshot,
+  error: Schema.Union([NetworkAuthorizationError, EnvironmentAuthorizationError]),
+});
+
+export const WsSubscribeNetworkAuthorizationRpc = Rpc.make(
+  WS_METHODS.subscribeNetworkAuthorization,
+  {
+    payload: Schema.Struct({}),
+    success: NetworkAuthorizationSnapshot,
+    error: Schema.Union([NetworkAuthorizationError, EnvironmentAuthorizationError]),
+    stream: true,
+  },
+);
+
 export const WsRpcGroup = RpcGroup.make(
   WsServerProbeRpc,
   WsServerGetConfigRpc,
@@ -762,6 +800,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
+  WsNetworkAuthorizationGetRpc,
+  WsNetworkAuthorizationRespondRpc,
+  WsNetworkAuthorizationResetRpc,
+  WsSubscribeNetworkAuthorizationRpc,
   WsOrchestrationDispatchCommandRpc,
   WsOrchestrationGetTurnDiffRpc,
   WsOrchestrationGetFullThreadDiffRpc,
