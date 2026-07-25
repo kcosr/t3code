@@ -1,11 +1,14 @@
-import { useMemo } from "react";
-import { Clock3Icon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
+import { Clock3Icon, KeyRoundIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
 
 import { useNetworkAuthorizationSnapshot } from "../../networkAuthorizationState";
 import { networkAuthorizationEnvironment } from "../../state/networkAuthorization";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { GitHubIcon } from "../Icons";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 
 function EmptyState({ children }: { readonly children: string }) {
   return (
@@ -16,6 +19,8 @@ function EmptyState({ children }: { readonly children: string }) {
 }
 
 export function NetworkAccessSettings() {
+  const [githubToken, setGithubToken] = useState("");
+  const githubCredentialInputRef = useRef<HTMLInputElement>(null);
   const environmentId = usePrimaryEnvironmentId();
   const { snapshot, error, isPending } = useNetworkAuthorizationSnapshot();
   const respond = useAtomCommand(
@@ -26,9 +31,18 @@ export function NetworkAccessSettings() {
     networkAuthorizationEnvironment.reset,
     "network authorization reset",
   );
+  const setCredential = useAtomCommand(
+    networkAuthorizationEnvironment.setCredential,
+    "GitHub credential save",
+  );
+  const removeCredential = useAtomCommand(
+    networkAuthorizationEnvironment.removeCredential,
+    "GitHub credential removal",
+  );
   const pending = snapshot?.pending ?? [];
   const saved = snapshot?.saved ?? [];
   const history = snapshot?.history ?? [];
+  const githubCredential = snapshot?.credentials.find((credential) => credential.id === "github");
   const socketLabel = useMemo(
     () => snapshot?.socketPath.replace(/^\/Users\/[^/]+/, "~") ?? "Starting…",
     [snapshot?.socketPath],
@@ -42,6 +56,40 @@ export function NetworkAccessSettings() {
   const clear = (scope: "saved" | "history" | "all") => {
     if (environmentId === null) return;
     void reset({ environmentId, input: { scope } });
+  };
+
+  const canAllow = (credentialId: "github" | null) =>
+    credentialId === null ||
+    snapshot?.credentials.some(
+      (credential) => credential.id === credentialId && credential.configured,
+    ) === true;
+
+  const saveGitHubCredential = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (environmentId === null || githubToken.length === 0) return;
+    const result = await setCredential({
+      environmentId,
+      input: { credentialId: "github", secret: githubToken },
+    });
+    if (result._tag === "Success") {
+      setGithubToken("");
+    }
+  };
+
+  const removeGitHubCredential = async () => {
+    if (environmentId === null) return;
+    const result = await removeCredential({
+      environmentId,
+      input: { credentialId: "github" },
+    });
+    if (result._tag === "Success") {
+      setGithubToken("");
+    }
+  };
+
+  const focusGitHubCredential = () => {
+    githubCredentialInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    githubCredentialInputRef.current?.focus({ preventScroll: true });
   };
 
   return (
@@ -75,6 +123,58 @@ export function NetworkAccessSettings() {
         ) : null}
 
         <section className="space-y-3">
+          <div className="flex items-center gap-2">
+            <KeyRoundIcon className="size-4 text-muted-foreground" />
+            <h2 className="text-sm font-semibold">Credentials</h2>
+          </div>
+          <div className="rounded-xl border border-border/70 bg-card p-4 shadow-xs">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex min-w-0 items-start gap-3">
+                <GitHubIcon className="mt-0.5 size-5 shrink-0" />
+                <div className="min-w-0">
+                  <div className="font-medium">GitHub</div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    github.com and api.github.com
+                  </div>
+                </div>
+              </div>
+              <Badge variant={githubCredential?.configured ? "success" : "warning"}>
+                {githubCredential?.configured ? "Configured" : "Not configured"}
+              </Badge>
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground">
+              The token is stored in this Mac’s Keychain and is released only for an approved
+              matching GitHub request.
+            </p>
+            <form className="mt-4 flex flex-col gap-2 sm:flex-row" onSubmit={saveGitHubCredential}>
+              <Input
+                aria-label="GitHub access token"
+                autoCapitalize="none"
+                autoComplete="off"
+                spellCheck={false}
+                type="password"
+                ref={githubCredentialInputRef}
+                value={githubToken}
+                onValueChange={setGithubToken}
+                placeholder={
+                  githubCredential?.configured
+                    ? "Enter a replacement token"
+                    : "Enter a GitHub access token"
+                }
+              />
+              <Button disabled={githubToken.length === 0} type="submit">
+                {githubCredential?.configured ? "Replace" : "Save"}
+              </Button>
+              {githubCredential?.configured ? (
+                <Button type="button" variant="outline" onClick={removeGitHubCredential}>
+                  Remove
+                </Button>
+              ) : null}
+            </form>
+          </div>
+        </section>
+
+        <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">Pending requests</h2>
             <span className="text-xs text-muted-foreground">{pending.length} waiting</span>
@@ -89,6 +189,11 @@ export function NetworkAccessSettings() {
               >
                 <div className="min-w-0">
                   <div className="font-medium">{request.origin}</div>
+                  {request.credentialId !== null ? (
+                    <Badge className="mt-1.5" size="sm" variant="warning">
+                      Credentials
+                    </Badge>
+                  ) : null}
                   <div className="mt-1 break-all text-xs text-muted-foreground">
                     {request.method} {request.url}
                   </div>
@@ -105,16 +210,24 @@ export function NetworkAccessSettings() {
                   >
                     Deny
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => decide(request.decisionKey, "always_allow")}
-                  >
-                    Always allow
-                  </Button>
-                  <Button size="sm" onClick={() => decide(request.decisionKey, "allow_once")}>
-                    Allow once
-                  </Button>
+                  {canAllow(request.credentialId) ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => decide(request.decisionKey, "always_allow")}
+                      >
+                        Always allow
+                      </Button>
+                      <Button size="sm" onClick={() => decide(request.decisionKey, "allow_once")}>
+                        Allow once
+                      </Button>
+                    </>
+                  ) : (
+                    <Button size="sm" onClick={focusGitHubCredential}>
+                      Add credentials…
+                    </Button>
+                  )}
                 </div>
               </div>
             ))

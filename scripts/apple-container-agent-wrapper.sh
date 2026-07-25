@@ -10,6 +10,7 @@ guest_root=${T3_APPLE_CONTAINER_GUEST_ROOT:-/home/kcassidy/aw-shared}
 container_home=${T3_APPLE_CONTAINER_HOME:-/home/kcassidy}
 container_timezone=${T3_APPLE_CONTAINER_TZ:-America/Chicago}
 container_path=${T3_APPLE_CONTAINER_PATH:-/home/kcassidy/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}
+container_shell=${T3_APPLE_CONTAINER_SHELL:-/bin/bash}
 
 case "$PWD" in
   "$host_root")
@@ -30,6 +31,7 @@ exec "$container_cli" exec -i \
   --env "HOME=$container_home" \
   --env "TZ=$container_timezone" \
   --env "PATH=$container_path" \
+  --env "SHELL=$container_shell" \
   --workdir "$guest_cwd" \
   "$container_name" \
   /bin/sh -c 'exec "$@"' t3-container-agent "$container_binary" "$@"

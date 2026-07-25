@@ -360,6 +360,8 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [WS_METHODS.networkAuthorizationGet, AuthOrchestrationReadScope],
   [WS_METHODS.networkAuthorizationRespond, AuthOrchestrationOperateScope],
   [WS_METHODS.networkAuthorizationReset, AuthOrchestrationOperateScope],
+  [WS_METHODS.networkAuthorizationSetCredential, AuthOrchestrationOperateScope],
+  [WS_METHODS.networkAuthorizationRemoveCredential, AuthOrchestrationOperateScope],
   [WS_METHODS.subscribeNetworkAuthorization, AuthOrchestrationReadScope],
 ]);
 
@@ -2099,6 +2101,18 @@ const makeWsRpcLayer = (
           observeRpcEffect(
             WS_METHODS.networkAuthorizationReset,
             networkAuthorization.reset(input.scope),
+            { "rpc.aggregate": "network-authorization" },
+          ),
+        [WS_METHODS.networkAuthorizationSetCredential]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.networkAuthorizationSetCredential,
+            networkAuthorization.setCredential(input),
+            { "rpc.aggregate": "network-authorization" },
+          ),
+        [WS_METHODS.networkAuthorizationRemoveCredential]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.networkAuthorizationRemoveCredential,
+            networkAuthorization.removeCredential(input),
             { "rpc.aggregate": "network-authorization" },
           ),
         [WS_METHODS.subscribeNetworkAuthorization]: (_input) =>

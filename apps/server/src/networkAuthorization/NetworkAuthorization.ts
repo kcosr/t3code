@@ -6,9 +6,12 @@ import * as Path from "node:path";
 
 import {
   NetworkAuthorizationError,
+  type NetworkAuthorizationCredentialId,
   type NetworkAuthorizationHistoryEntry,
+  type NetworkAuthorizationRemoveCredentialInput,
   type NetworkAuthorizationRespondInput,
   type NetworkAuthorizationSavedApproval,
+  type NetworkAuthorizationSetCredentialInput,
   type NetworkAuthorizationSnapshot,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -19,6 +22,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as NetworkCredentialStore from "./NetworkCredentialStore.ts";
 
 const REQUEST_MAGIC = Buffer.from("AWAP");
 const PROTOCOL_VERSION = 1;
@@ -26,8 +30,14 @@ const REQUEST_TYPE = 1;
 const RESPONSE_TYPE = 2;
 const HEADER_LENGTH = 10;
 const MAX_REQUEST_BYTES = 262_144;
-const RESPONSE_TIMEOUT_MS = 5 * 60_000;
+// Complete before the installed ACL proxy's 60-second provider timeout so a
+// stale request cannot remain in the T3 approval queue after the proxy closes.
+const RESPONSE_TIMEOUT_MS = 50_000;
 const ALLOW_ONCE_LEASE_MS = 30_000;
+const GENERAL_APPROVAL_RULE_ID = "authorize-workstation-request";
+const GITHUB_RULE_ID = "authorize-github-with-credentials";
+const GITHUB_OUTPUT_NAME = "github_token";
+const GITHUB_ORIGINS = new Set(["https://github.com:443", "https://api.github.com:443"]);
 
 interface WireRequest {
   readonly id: string;
@@ -48,6 +58,7 @@ interface PendingGroup {
   readonly decisionKey: string;
   readonly ruleId: string;
   readonly origin: string;
+  readonly credentialId: NetworkAuthorizationCredentialId | null;
   readonly firstSeenAt: string;
   readonly waiters: Array<PendingWaiter>;
   readonly timeout: NodeJS.Timeout;
@@ -66,6 +77,12 @@ export interface NetworkAuthorizationShape {
   readonly reset: (
     scope: "saved" | "history" | "all",
   ) => Effect.Effect<NetworkAuthorizationSnapshot, NetworkAuthorizationError>;
+  readonly setCredential: (
+    input: NetworkAuthorizationSetCredentialInput,
+  ) => Effect.Effect<NetworkAuthorizationSnapshot, NetworkAuthorizationError>;
+  readonly removeCredential: (
+    input: NetworkAuthorizationRemoveCredentialInput,
+  ) => Effect.Effect<NetworkAuthorizationSnapshot, NetworkAuthorizationError>;
   readonly events: Stream.Stream<NetworkAuthorizationSnapshot, NetworkAuthorizationError>;
 }
 
@@ -75,9 +92,17 @@ export class NetworkAuthorization extends Context.Service<
 >()("t3/networkAuthorization/NetworkAuthorization") {}
 
 const disabledSnapshot: NetworkAuthorizationSnapshot = {
-  version: 1,
+  version: 2,
   listening: false,
   socketPath: "",
+  credentials: [
+    {
+      id: "github",
+      displayName: "GitHub",
+      detail: "github.com and api.github.com",
+      configured: false,
+    },
+  ],
   pending: [],
   saved: [],
   history: [],
@@ -89,6 +114,8 @@ export const layerDisabled = Layer.succeed(
     snapshot: Effect.succeed(disabledSnapshot),
     respond: () => Effect.succeed(disabledSnapshot),
     reset: () => Effect.succeed(disabledSnapshot),
+    setCredential: () => Effect.succeed(disabledSnapshot),
+    removeCredential: () => Effect.succeed(disabledSnapshot),
     events: Stream.make(disabledSnapshot),
   }),
 );
@@ -144,15 +171,40 @@ function requestOrigin(request: WireRequest): string {
   return `${url.protocol}//${url.hostname}:${port}`;
 }
 
-function responseFrame(requestId: string, decision: "allow" | "deny" | "pass"): Buffer {
-  const body = Buffer.from(
-    JSON.stringify({
-      id: requestId,
-      type: "response",
-      decision,
-    }),
-    "utf8",
-  );
+function requestCredential(
+  request: WireRequest,
+  origin: string,
+): NetworkAuthorizationCredentialId | null | undefined {
+  if (request.ruleId === GENERAL_APPROVAL_RULE_ID) {
+    return null;
+  }
+  if (request.ruleId === GITHUB_RULE_ID && GITHUB_ORIGINS.has(origin)) {
+    return NetworkCredentialStore.GITHUB_CREDENTIAL_ID;
+  }
+  return undefined;
+}
+
+function responseFrame(
+  requestId: string,
+  decision: "allow" | "deny" | "pass",
+  output?: { readonly name: string; readonly secret: Buffer },
+): Buffer {
+  const response: {
+    id: string;
+    type: "response";
+    decision: "allow" | "deny" | "pass";
+    values?: Record<string, string>;
+  } = {
+    id: requestId,
+    type: "response",
+    decision,
+  };
+  if (decision === "allow" && output !== undefined) {
+    response.values = {
+      [output.name]: output.secret.toString("utf8"),
+    };
+  }
+  const body = Buffer.from(JSON.stringify(response), "utf8");
   const header = Buffer.alloc(HEADER_LENGTH);
   REQUEST_MAGIC.copy(header, 0);
   header[4] = PROTOCOL_VERSION;
@@ -161,9 +213,14 @@ function responseFrame(requestId: string, decision: "allow" | "deny" | "pass"): 
   return Buffer.concat([header, body]);
 }
 
-function sendDecision(waiter: PendingWaiter, decision: "allow" | "deny" | "pass"): void {
+function sendDecision(
+  waiter: PendingWaiter,
+  decision: "allow" | "deny" | "pass",
+  output?: { readonly name: string; readonly secret: Buffer },
+): void {
   if (!waiter.socket.destroyed) {
-    waiter.socket.end(responseFrame(waiter.request.id, decision));
+    const frame = responseFrame(waiter.request.id, decision, output);
+    waiter.socket.end(frame, () => frame.fill(0));
   }
 }
 
@@ -172,10 +229,14 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const sql = yield* SqlClient.SqlClient;
+    const credentialStore = yield* NetworkCredentialStore.NetworkCredentialStore;
     const updates = yield* PubSub.sliding<NetworkAuthorizationSnapshot>(16);
     const pending = new Map<string, PendingGroup>();
     const leases = new Map<string, AllowOnceLease>();
     let listening = false;
+    let githubCredentialConfigured = yield* credentialStore.contains(
+      NetworkCredentialStore.GITHUB_CREDENTIAL_ID,
+    );
 
     const readSaved = Effect.fn("networkAuthorization.readSaved")(function* () {
       const rows = yield* sql<{
@@ -227,9 +288,17 @@ export const layer = Layer.effect(
     const makeSnapshot = Effect.fn("networkAuthorization.snapshot")(function* () {
       const [saved, history] = yield* Effect.all([readSaved(), readHistory()]);
       return {
-        version: 1 as const,
+        version: 2 as const,
         listening,
         socketPath: config.networkAuthorizationSocketPath,
+        credentials: [
+          {
+            id: "github" as const,
+            displayName: "GitHub",
+            detail: "github.com and api.github.com",
+            configured: githubCredentialConfigured,
+          },
+        ],
         pending: Array.from(pending.values()).map((group) => {
           const request = group.waiters[0]!.request;
           return {
@@ -239,6 +308,7 @@ export const layer = Layer.effect(
             url: request.url,
             method: request.method,
             invocation: request.invocation,
+            credentialId: group.credentialId,
             requestCount: group.waiters.length,
             firstSeenAt: group.firstSeenAt,
           };
@@ -276,6 +346,37 @@ export const layer = Layer.effect(
       `;
     };
 
+    const sendResolution = Effect.fn("networkAuthorization.sendResolution")(function* (
+      waiter: PendingWaiter,
+      credentialId: NetworkAuthorizationCredentialId | null,
+      decision: "allow" | "deny",
+    ) {
+      if (
+        decision !== "allow" ||
+        waiter.request.invocation !== "effects_allowed" ||
+        credentialId === null
+      ) {
+        sendDecision(waiter, decision);
+        return decision;
+      }
+
+      const secret = yield* credentialStore.get(credentialId);
+      if (secret === null || secret.length === 0) {
+        secret?.fill(0);
+        sendDecision(waiter, "deny");
+        return "deny" as const;
+      }
+      try {
+        sendDecision(waiter, "allow", {
+          name: GITHUB_OUTPUT_NAME,
+          secret,
+        });
+        return "allow" as const;
+      } finally {
+        secret.fill(0);
+      }
+    });
+
     const finishGroup = Effect.fn("networkAuthorization.finishGroup")(function* (
       group: PendingGroup,
       decision: "allow" | "deny",
@@ -296,8 +397,10 @@ export const layer = Layer.effect(
       }
       yield* Effect.all(
         group.waiters.map((waiter) =>
-          Effect.sync(() => sendDecision(waiter, decision)).pipe(
-            Effect.andThen(recordHistory(waiter, group.origin, decision, scope)),
+          sendResolution(waiter, group.credentialId, decision).pipe(
+            Effect.flatMap((actualDecision) =>
+              recordHistory(waiter, group.origin, actualDecision, scope),
+            ),
           ),
         ),
         { concurrency: "unbounded" },
@@ -323,13 +426,20 @@ export const layer = Layer.effect(
       waiter: PendingWaiter,
     ) {
       const origin = requestOrigin(waiter.request);
+      const credentialId = requestCredential(waiter.request, origin);
+      if (credentialId === undefined) {
+        sendDecision(waiter, "deny");
+        yield* recordHistory(waiter, origin, "deny", "automatic");
+        yield* publish;
+        return;
+      }
       const decisionKey = `${waiter.request.ruleId}|${origin}`;
       const savedRows = yield* sql<{ decision_key: string }>`
         SELECT decision_key FROM network_authorization_saved WHERE decision_key = ${decisionKey}
       `;
       if (savedRows.length > 0) {
-        yield* recordHistory(waiter, origin, "allow", "saved");
-        sendDecision(waiter, "allow");
+        const actualDecision = yield* sendResolution(waiter, credentialId, "allow");
+        yield* recordHistory(waiter, origin, actualDecision, "saved");
         yield* publish;
         return;
       }
@@ -345,8 +455,8 @@ export const layer = Layer.effect(
         if (lease.remaining === 0) {
           leases.delete(decisionKey);
         }
-        yield* recordHistory(waiter, origin, "allow", "automatic");
-        sendDecision(waiter, "allow");
+        const actualDecision = yield* sendResolution(waiter, credentialId, "allow");
+        yield* recordHistory(waiter, origin, actualDecision, "automatic");
         yield* publish;
         return;
       }
@@ -362,6 +472,7 @@ export const layer = Layer.effect(
           decisionKey,
           ruleId: waiter.request.ruleId,
           origin,
+          credentialId,
           firstSeenAt: new Date().toISOString(),
           waiters: [waiter],
           timeout: setTimeout(() => denyTimedOutGroup(decisionKey), RESPONSE_TIMEOUT_MS),
@@ -456,6 +567,15 @@ export const layer = Layer.effect(
             authorizationError("That network authorization request is no longer pending."),
           );
         }
+        if (
+          input.decision !== "deny" &&
+          group.credentialId === NetworkCredentialStore.GITHUB_CREDENTIAL_ID &&
+          !githubCredentialConfigured
+        ) {
+          return yield* Effect.fail(
+            authorizationError("Configure the GitHub credential before allowing this request."),
+          );
+        }
         if (input.decision === "always_allow") {
           const createdAt = new Date().toISOString();
           yield* sql`
@@ -498,10 +618,36 @@ export const layer = Layer.effect(
         ),
       );
 
+    const setCredential: NetworkAuthorizationShape["setCredential"] = (input) =>
+      Effect.gen(function* () {
+        yield* credentialStore.set(input.credentialId, input.secret);
+        githubCredentialConfigured = true;
+        yield* publish;
+        return yield* makeSnapshot();
+      }).pipe(
+        Effect.mapError((cause) =>
+          authorizationError(`Could not save the GitHub credential: ${cause.message}`),
+        ),
+      );
+
+    const removeCredential: NetworkAuthorizationShape["removeCredential"] = (input) =>
+      Effect.gen(function* () {
+        yield* credentialStore.remove(input.credentialId);
+        githubCredentialConfigured = false;
+        yield* publish;
+        return yield* makeSnapshot();
+      }).pipe(
+        Effect.mapError((cause) =>
+          authorizationError(`Could not remove the GitHub credential: ${cause.message}`),
+        ),
+      );
+
     return NetworkAuthorization.of({
       snapshot,
       respond,
       reset,
+      setCredential,
+      removeCredential,
       events: Stream.unwrap(
         makeSnapshot().pipe(
           Effect.map((initial) => Stream.concat(Stream.make(initial), Stream.fromPubSub(updates))),
@@ -512,10 +658,11 @@ export const layer = Layer.effect(
       ),
     });
   }),
-);
+).pipe(Layer.provide(NetworkCredentialStore.layer));
 
 export const NetworkAuthorizationProtocolForTesting = {
   parseRequest,
   requestOrigin,
+  requestCredential,
   responseFrame,
 };

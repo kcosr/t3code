@@ -5,6 +5,17 @@ import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 export const NetworkAuthorizationDecision = Schema.Literals(["allow_once", "always_allow", "deny"]);
 export type NetworkAuthorizationDecision = typeof NetworkAuthorizationDecision.Type;
 
+export const NetworkAuthorizationCredentialId = Schema.Literal("github");
+export type NetworkAuthorizationCredentialId = typeof NetworkAuthorizationCredentialId.Type;
+
+export const NetworkAuthorizationCredential = Schema.Struct({
+  id: NetworkAuthorizationCredentialId,
+  displayName: TrimmedNonEmptyString,
+  detail: TrimmedNonEmptyString,
+  configured: Schema.Boolean,
+});
+export type NetworkAuthorizationCredential = typeof NetworkAuthorizationCredential.Type;
+
 export const NetworkAuthorizationPendingRequest = Schema.Struct({
   decisionKey: TrimmedNonEmptyString,
   ruleId: TrimmedNonEmptyString,
@@ -12,6 +23,7 @@ export const NetworkAuthorizationPendingRequest = Schema.Struct({
   url: TrimmedNonEmptyString,
   method: TrimmedNonEmptyString,
   invocation: Schema.Literals(["decision_only", "effects_allowed"]),
+  credentialId: Schema.NullOr(NetworkAuthorizationCredentialId),
   requestCount: Schema.Int,
   firstSeenAt: TrimmedNonEmptyString,
 });
@@ -38,9 +50,10 @@ export const NetworkAuthorizationHistoryEntry = Schema.Struct({
 export type NetworkAuthorizationHistoryEntry = typeof NetworkAuthorizationHistoryEntry.Type;
 
 export const NetworkAuthorizationSnapshot = Schema.Struct({
-  version: Schema.Literal(1),
+  version: Schema.Literal(2),
   listening: Schema.Boolean,
   socketPath: TrimmedNonEmptyString,
+  credentials: Schema.Array(NetworkAuthorizationCredential),
   pending: Schema.Array(NetworkAuthorizationPendingRequest),
   saved: Schema.Array(NetworkAuthorizationSavedApproval),
   history: Schema.Array(NetworkAuthorizationHistoryEntry),
@@ -57,6 +70,19 @@ export const NetworkAuthorizationResetInput = Schema.Struct({
   scope: Schema.Literals(["saved", "history", "all"]),
 });
 export type NetworkAuthorizationResetInput = typeof NetworkAuthorizationResetInput.Type;
+
+export const NetworkAuthorizationSetCredentialInput = Schema.Struct({
+  credentialId: NetworkAuthorizationCredentialId,
+  secret: Schema.String,
+});
+export type NetworkAuthorizationSetCredentialInput =
+  typeof NetworkAuthorizationSetCredentialInput.Type;
+
+export const NetworkAuthorizationRemoveCredentialInput = Schema.Struct({
+  credentialId: NetworkAuthorizationCredentialId,
+});
+export type NetworkAuthorizationRemoveCredentialInput =
+  typeof NetworkAuthorizationRemoveCredentialInput.Type;
 
 export class NetworkAuthorizationError extends Schema.TaggedErrorClass<NetworkAuthorizationError>()(
   "NetworkAuthorizationError",

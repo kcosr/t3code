@@ -2,7 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { NetworkAuthorizationProtocolForTesting } from "./NetworkAuthorization.ts";
 
-const { parseRequest, requestOrigin, responseFrame } = NetworkAuthorizationProtocolForTesting;
+const { parseRequest, requestCredential, requestOrigin, responseFrame } =
+  NetworkAuthorizationProtocolForTesting;
 
 function requestFrame(body: Record<string, unknown>): Buffer {
   const payload = Buffer.from(JSON.stringify(body), "utf8");
@@ -52,6 +53,56 @@ describe("network authorization protocol", () => {
       type: "response",
       decision: "allow",
     });
+  });
+
+  it("matches GitHub credentials only for the declared rule and origins", () => {
+    const githubRequest = parseRequest(
+      requestFrame({
+        id: "wire-github",
+        type: "request",
+        requestId: "proxy-request-github",
+        ruleId: "authorize-github-with-credentials",
+        invocation: "effects_allowed",
+        url: "https://api.github.com/user",
+        method: "GET",
+      }),
+    );
+
+    expect(requestCredential(githubRequest, requestOrigin(githubRequest))).toBe("github");
+    expect(requestCredential(githubRequest, "https://example.com:443")).toBeUndefined();
+    expect(
+      requestCredential(
+        { ...githubRequest, ruleId: "authorize-workstation-request" },
+        "https://example.com:443",
+      ),
+    ).toBeNull();
+  });
+
+  it("encodes a declared credential output only on an allowed response", () => {
+    const secret = Buffer.from("github-test-token");
+    const allowed = responseFrame("wire-github", "allow", {
+      name: "github_token",
+      secret,
+    });
+    const denied = responseFrame("wire-github", "deny", {
+      name: "github_token",
+      secret,
+    });
+    secret.fill(0);
+
+    expect(JSON.parse(allowed.subarray(10).toString("utf8"))).toEqual({
+      id: "wire-github",
+      type: "response",
+      decision: "allow",
+      values: { github_token: "github-test-token" },
+    });
+    expect(JSON.parse(denied.subarray(10).toString("utf8"))).toEqual({
+      id: "wire-github",
+      type: "response",
+      decision: "deny",
+    });
+    allowed.fill(0);
+    denied.fill(0);
   });
 
   it("rejects invalid frame metadata and non-HTTP URLs", () => {

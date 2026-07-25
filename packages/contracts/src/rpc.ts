@@ -115,8 +115,10 @@ import {
 } from "./previewAutomation.ts";
 import {
   NetworkAuthorizationError,
+  NetworkAuthorizationRemoveCredentialInput,
   NetworkAuthorizationResetInput,
   NetworkAuthorizationRespondInput,
+  NetworkAuthorizationSetCredentialInput,
   NetworkAuthorizationSnapshot,
 } from "./networkAuthorization.ts";
 import {
@@ -246,6 +248,8 @@ export const WS_METHODS = {
   networkAuthorizationGet: "networkAuthorization.get",
   networkAuthorizationRespond: "networkAuthorization.respond",
   networkAuthorizationReset: "networkAuthorization.reset",
+  networkAuthorizationSetCredential: "networkAuthorization.setCredential",
+  networkAuthorizationRemoveCredential: "networkAuthorization.removeCredential",
   subscribeNetworkAuthorization: "subscribeNetworkAuthorization",
 } as const;
 
@@ -726,6 +730,24 @@ export const WsNetworkAuthorizationResetRpc = Rpc.make(WS_METHODS.networkAuthori
   error: Schema.Union([NetworkAuthorizationError, EnvironmentAuthorizationError]),
 });
 
+export const WsNetworkAuthorizationSetCredentialRpc = Rpc.make(
+  WS_METHODS.networkAuthorizationSetCredential,
+  {
+    payload: NetworkAuthorizationSetCredentialInput,
+    success: NetworkAuthorizationSnapshot,
+    error: Schema.Union([NetworkAuthorizationError, EnvironmentAuthorizationError]),
+  },
+);
+
+export const WsNetworkAuthorizationRemoveCredentialRpc = Rpc.make(
+  WS_METHODS.networkAuthorizationRemoveCredential,
+  {
+    payload: NetworkAuthorizationRemoveCredentialInput,
+    success: NetworkAuthorizationSnapshot,
+    error: Schema.Union([NetworkAuthorizationError, EnvironmentAuthorizationError]),
+  },
+);
+
 export const WsSubscribeNetworkAuthorizationRpc = Rpc.make(
   WS_METHODS.subscribeNetworkAuthorization,
   {
@@ -803,6 +825,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsNetworkAuthorizationGetRpc,
   WsNetworkAuthorizationRespondRpc,
   WsNetworkAuthorizationResetRpc,
+  WsNetworkAuthorizationSetCredentialRpc,
+  WsNetworkAuthorizationRemoveCredentialRpc,
   WsSubscribeNetworkAuthorizationRpc,
   WsOrchestrationDispatchCommandRpc,
   WsOrchestrationGetTurnDiffRpc,

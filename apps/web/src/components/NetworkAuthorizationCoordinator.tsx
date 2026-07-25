@@ -1,3 +1,4 @@
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
 import { useNetworkAuthorizationSnapshot } from "../networkAuthorizationState";
@@ -7,6 +8,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { toastManager } from "./ui/toast";
 
 export function NetworkAuthorizationCoordinator() {
+  const navigate = useNavigate();
   const environmentId = usePrimaryEnvironmentId();
   const { snapshot } = useNetworkAuthorizationSnapshot();
   const respond = useAtomCommand(networkAuthorizationEnvironment.respond, {
@@ -15,6 +17,12 @@ export function NetworkAuthorizationCoordinator() {
   const shownKeyRef = useRef<string | null>(null);
   const toastIdRef = useRef<ReturnType<typeof toastManager.add> | null>(null);
   const request = snapshot?.pending[0] ?? null;
+  const requiredCredentialConfigured =
+    request?.credentialId === null
+      ? true
+      : (snapshot?.credentials.some(
+          (credential) => credential.id === request?.credentialId && credential.configured,
+        ) ?? false);
 
   useEffect(() => {
     if (request === null || environmentId === null) {
@@ -25,7 +33,8 @@ export function NetworkAuthorizationCoordinator() {
       shownKeyRef.current = null;
       return;
     }
-    if (shownKeyRef.current === request.decisionKey) {
+    const promptKey = `${request.decisionKey}:${requiredCredentialConfigured ? "ready" : "missing-credential"}`;
+    if (shownKeyRef.current === promptKey) {
       return;
     }
     if (toastIdRef.current !== null) {
@@ -43,13 +52,29 @@ export function NetworkAuthorizationCoordinator() {
       }
     };
 
-    shownKeyRef.current = request.decisionKey;
+    const openCredentials = () => {
+      void navigate({ to: "/settings/network-access" });
+      if (toastIdRef.current !== null) {
+        toastManager.close(toastIdRef.current);
+        toastIdRef.current = null;
+      }
+    };
+
+    shownKeyRef.current = promptKey;
     toastIdRef.current = toastManager.add({
-      actionProps: {
-        children: "Allow once",
-        onClick: () => decide("allow_once"),
-      },
-      title: "Network access requested",
+      actionProps: requiredCredentialConfigured
+        ? {
+            children: "Allow once",
+            onClick: () => decide("allow_once"),
+          }
+        : {
+            children: "Add credentials…",
+            onClick: openCredentials,
+          },
+      title:
+        request.credentialId === null
+          ? "Network access requested"
+          : "GitHub credential access requested",
       description: `${request.method} ${request.url}`,
       timeout: 0,
       type: "warning",
@@ -57,25 +82,35 @@ export function NetworkAuthorizationCoordinator() {
         actionLayout: "stacked-end",
         actionVariant: "default",
         secondaryActionVariant: "outline",
-        additionalActions: [
-          {
-            id: "deny",
-            props: {
-              children: "Deny",
-              onClick: () => decide("deny"),
-            },
-          },
-          {
-            id: "always",
-            props: {
-              children: "Always allow",
-              onClick: () => decide("always_allow"),
-            },
-          },
-        ],
+        additionalActions: requiredCredentialConfigured
+          ? [
+              {
+                id: "deny",
+                props: {
+                  children: "Deny",
+                  onClick: () => decide("deny"),
+                },
+              },
+              {
+                id: "always",
+                props: {
+                  children: "Always allow",
+                  onClick: () => decide("always_allow"),
+                },
+              },
+            ]
+          : [
+              {
+                id: "deny",
+                props: {
+                  children: "Deny",
+                  onClick: () => decide("deny"),
+                },
+              },
+            ],
       },
     });
-  }, [environmentId, request, respond]);
+  }, [environmentId, navigate, request, requiredCredentialConfigured, respond]);
 
   useEffect(
     () => () => {
