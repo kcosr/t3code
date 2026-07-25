@@ -116,6 +116,7 @@ import {
 import {
   NetworkAuthorizationError,
   NetworkAuthorizationRemoveCredentialInput,
+  NetworkAuthorizationRemoveSavedApprovalInput,
   NetworkAuthorizationResetInput,
   NetworkAuthorizationRespondInput,
   NetworkAuthorizationSetCredentialInput,
@@ -248,6 +249,7 @@ export const WS_METHODS = {
   networkAuthorizationGet: "networkAuthorization.get",
   networkAuthorizationRespond: "networkAuthorization.respond",
   networkAuthorizationReset: "networkAuthorization.reset",
+  networkAuthorizationRemoveSavedApproval: "networkAuthorization.removeSavedApproval",
   networkAuthorizationSetCredential: "networkAuthorization.setCredential",
   networkAuthorizationRemoveCredential: "networkAuthorization.removeCredential",
   subscribeNetworkAuthorization: "subscribeNetworkAuthorization",
@@ -730,6 +732,15 @@ export const WsNetworkAuthorizationResetRpc = Rpc.make(WS_METHODS.networkAuthori
   error: Schema.Union([NetworkAuthorizationError, EnvironmentAuthorizationError]),
 });
 
+export const WsNetworkAuthorizationRemoveSavedApprovalRpc = Rpc.make(
+  WS_METHODS.networkAuthorizationRemoveSavedApproval,
+  {
+    payload: NetworkAuthorizationRemoveSavedApprovalInput,
+    success: NetworkAuthorizationSnapshot,
+    error: Schema.Union([NetworkAuthorizationError, EnvironmentAuthorizationError]),
+  },
+);
+
 export const WsNetworkAuthorizationSetCredentialRpc = Rpc.make(
   WS_METHODS.networkAuthorizationSetCredential,
   {
@@ -825,6 +836,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsNetworkAuthorizationGetRpc,
   WsNetworkAuthorizationRespondRpc,
   WsNetworkAuthorizationResetRpc,
+  WsNetworkAuthorizationRemoveSavedApprovalRpc,
   WsNetworkAuthorizationSetCredentialRpc,
   WsNetworkAuthorizationRemoveCredentialRpc,
   WsSubscribeNetworkAuthorizationRpc,

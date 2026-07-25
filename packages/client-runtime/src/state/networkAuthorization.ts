@@ -42,6 +42,15 @@ export function createNetworkAuthorizationEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    removeSavedApproval: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:network-authorization:remove-saved-approval",
+      tag: WS_METHODS.networkAuthorizationRemoveSavedApproval,
+      scheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.decisionKey]),
+      },
+    }),
     setCredential: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:network-authorization:set-credential",
       tag: WS_METHODS.networkAuthorizationSetCredential,

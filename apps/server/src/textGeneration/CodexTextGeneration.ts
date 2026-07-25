@@ -32,6 +32,7 @@ import {
 } from "./TextGenerationUtils.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
+import { mapCwdForAppleContainer } from "../provider/containerPathMapping.ts";
 
 const CODEX_GIT_TEXT_GENERATION_REASONING_EFFORT = "low";
 const CODEX_TIMEOUT_MS = 180_000;
@@ -49,9 +50,15 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverConfig = yield* Effect.service(ServerConfig.ServerConfig);
   const resolvedEnvironment = environment ?? process.env;
+  const appleContainerSharedRoot =
+    resolvedEnvironment.T3_APPLE_CONTAINER_HOST_ROOT &&
+    resolvedEnvironment.T3_APPLE_CONTAINER_GUEST_ROOT
+      ? resolvedEnvironment.T3_APPLE_CONTAINER_HOST_ROOT
+      : undefined;
 
   type MaterializedImageAttachments = {
     readonly imagePaths: ReadonlyArray<string>;
+    readonly cleanupDirectories: ReadonlyArray<string>;
   };
 
   const readStreamAsString = <E>(
@@ -76,6 +83,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   ): Effect.Effect<string, TextGenerationError, Scope.Scope> =>
     fileSystem
       .makeTempFileScoped({
+        ...(appleContainerSharedRoot ? { directory: appleContainerSharedRoot } : {}),
         prefix: `t3code-${prefix}-${process.pid}-`,
       })
       .pipe(
@@ -92,6 +100,8 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
 
   const safeUnlink = (filePath: string): Effect.Effect<void, never> =>
     fileSystem.remove(filePath).pipe(Effect.catch(() => Effect.void));
+  const safeRemoveDirectory = (directoryPath: string): Effect.Effect<void, never> =>
+    fileSystem.remove(directoryPath, { recursive: true }).pipe(Effect.catch(() => Effect.void));
 
   const encodeJsonForOperation = (
     operation:
@@ -121,10 +131,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     attachments: TextGeneration.BranchNameGenerationInput["attachments"],
   ): Effect.fn.Return<MaterializedImageAttachments, TextGenerationError> {
     if (!attachments || attachments.length === 0) {
-      return { imagePaths: [] };
+      return { imagePaths: [], cleanupDirectories: [] };
     }
 
     const imagePaths: string[] = [];
+    const cleanupDirectories: string[] = [];
     for (const attachment of attachments) {
       if (attachment.type !== "image") {
         continue;
@@ -141,9 +152,46 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       if (!fileInfo || fileInfo.type !== "File") {
         continue;
       }
-      imagePaths.push(resolvedPath);
+      if (
+        appleContainerSharedRoot &&
+        resolvedPath !== appleContainerSharedRoot &&
+        !resolvedPath.startsWith(`${appleContainerSharedRoot}/`)
+      ) {
+        const sharedImagePath = yield* fileSystem
+          .makeTempFile({
+            directory: appleContainerSharedRoot,
+            prefix: `t3code-codex-image-${process.pid}-`,
+            suffix: path.extname(resolvedPath),
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new TextGenerationError({
+                  operation: _operation,
+                  detail: "Failed to copy an image attachment into the shared container mount.",
+                  cause,
+                }),
+            ),
+          );
+        const cleanupDirectory = path.dirname(sharedImagePath);
+        yield* fileSystem.copyFile(resolvedPath, sharedImagePath).pipe(
+          Effect.tapError(() => safeRemoveDirectory(cleanupDirectory)),
+          Effect.mapError(
+            (cause) =>
+              new TextGenerationError({
+                operation: _operation,
+                detail: "Failed to copy an image attachment into the shared container mount.",
+                cause,
+              }),
+          ),
+        );
+        imagePaths.push(sharedImagePath);
+        cleanupDirectories.push(cleanupDirectory);
+      } else {
+        imagePaths.push(resolvedPath);
+      }
     }
-    return { imagePaths };
+    return { imagePaths, cleanupDirectories };
   });
 
   const runCodexJson = Effect.fn("runCodexJson")(function* <S extends Schema.Top>({
@@ -153,6 +201,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     outputSchemaJson,
     imagePaths = [],
     cleanupPaths = [],
+    cleanupDirectories = [],
     modelSelection,
   }: {
     operation:
@@ -165,6 +214,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     outputSchemaJson: S;
     imagePaths?: ReadonlyArray<string>;
     cleanupPaths?: ReadonlyArray<string>;
+    cleanupDirectories?: ReadonlyArray<string>;
     modelSelection: ModelSelection;
   }): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"]> {
     const schemaJson = yield* encodeJsonForOperation(
@@ -180,6 +230,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         getModelSelectionStringOptionValue(modelSelection, "reasoningEffort") ??
         CODEX_GIT_TEXT_GENERATION_REASONING_EFFORT;
       const serviceTier = getCodexServiceTierOptionValue(modelSelection);
+      const providerSchemaPath = mapCwdForAppleContainer(schemaPath, resolvedEnvironment);
+      const providerOutputPath = mapCwdForAppleContainer(outputPath, resolvedEnvironment);
+      const providerImagePaths = imagePaths.map((imagePath) =>
+        mapCwdForAppleContainer(imagePath, resolvedEnvironment),
+      );
       const spawnCommand = yield* resolveSpawnCommand(
         codexConfig.binaryPath || "codex",
         [
@@ -195,10 +250,10 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           `model_reasoning_effort="${reasoningEffort}"`,
           ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
           "--output-schema",
-          schemaPath,
+          providerSchemaPath,
           "--output-last-message",
-          outputPath,
-          ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
+          providerOutputPath,
+          ...providerImagePaths.flatMap((imagePath) => ["--image", imagePath]),
           "-",
         ],
         { env: resolvedEnvironment },
@@ -251,10 +306,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     });
 
     const cleanup = Effect.all(
-      [schemaPath, outputPath, ...cleanupPaths].map((filePath) => safeUnlink(filePath)),
-      {
-        concurrency: "unbounded",
-      },
+      [
+        ...[schemaPath, outputPath, ...cleanupPaths].map((filePath) => safeUnlink(filePath)),
+        ...cleanupDirectories.map((directoryPath) => safeRemoveDirectory(directoryPath)),
+      ],
+      { concurrency: "unbounded" },
     ).pipe(Effect.asVoid);
 
     return yield* Effect.gen(function* () {
@@ -350,7 +406,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
 
   const generateBranchName: TextGeneration.TextGeneration["Service"]["generateBranchName"] =
     Effect.fn("CodexTextGeneration.generateBranchName")(function* (input) {
-      const { imagePaths } = yield* materializeImageAttachments(
+      const { cleanupDirectories, imagePaths } = yield* materializeImageAttachments(
         "generateBranchName",
         input.attachments,
       );
@@ -365,6 +421,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         prompt,
         outputSchemaJson: outputSchema,
         imagePaths,
+        cleanupDirectories,
         modelSelection: input.modelSelection,
       });
 
@@ -375,7 +432,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
 
   const generateThreadTitle: TextGeneration.TextGeneration["Service"]["generateThreadTitle"] =
     Effect.fn("CodexTextGeneration.generateThreadTitle")(function* (input) {
-      const { imagePaths } = yield* materializeImageAttachments(
+      const { cleanupDirectories, imagePaths } = yield* materializeImageAttachments(
         "generateThreadTitle",
         input.attachments,
       );
@@ -390,6 +447,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         prompt,
         outputSchemaJson: outputSchema,
         imagePaths,
+        cleanupDirectories,
         modelSelection: input.modelSelection,
       });
 

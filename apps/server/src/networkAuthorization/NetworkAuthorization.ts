@@ -9,6 +9,7 @@ import {
   type NetworkAuthorizationCredentialId,
   type NetworkAuthorizationHistoryEntry,
   type NetworkAuthorizationRemoveCredentialInput,
+  type NetworkAuthorizationRemoveSavedApprovalInput,
   type NetworkAuthorizationRespondInput,
   type NetworkAuthorizationSavedApproval,
   type NetworkAuthorizationSetCredentialInput,
@@ -77,6 +78,9 @@ export interface NetworkAuthorizationShape {
   readonly reset: (
     scope: "saved" | "history" | "all",
   ) => Effect.Effect<NetworkAuthorizationSnapshot, NetworkAuthorizationError>;
+  readonly removeSavedApproval: (
+    input: NetworkAuthorizationRemoveSavedApprovalInput,
+  ) => Effect.Effect<NetworkAuthorizationSnapshot, NetworkAuthorizationError>;
   readonly setCredential: (
     input: NetworkAuthorizationSetCredentialInput,
   ) => Effect.Effect<NetworkAuthorizationSnapshot, NetworkAuthorizationError>;
@@ -114,6 +118,7 @@ export const layerDisabled = Layer.succeed(
     snapshot: Effect.succeed(disabledSnapshot),
     respond: () => Effect.succeed(disabledSnapshot),
     reset: () => Effect.succeed(disabledSnapshot),
+    removeSavedApproval: () => Effect.succeed(disabledSnapshot),
     setCredential: () => Effect.succeed(disabledSnapshot),
     removeCredential: () => Effect.succeed(disabledSnapshot),
     events: Stream.make(disabledSnapshot),
@@ -618,6 +623,21 @@ export const layer = Layer.effect(
         ),
       );
 
+    const removeSavedApproval: NetworkAuthorizationShape["removeSavedApproval"] = (input) =>
+      Effect.gen(function* () {
+        yield* sql`
+          DELETE FROM network_authorization_saved
+          WHERE decision_key = ${input.decisionKey}
+        `;
+        leases.delete(input.decisionKey);
+        yield* publish;
+        return yield* makeSnapshot();
+      }).pipe(
+        Effect.mapError((cause) =>
+          authorizationError(`Could not remove the saved approval: ${cause.message}`),
+        ),
+      );
+
     const setCredential: NetworkAuthorizationShape["setCredential"] = (input) =>
       Effect.gen(function* () {
         yield* credentialStore.set(input.credentialId, input.secret);
@@ -646,6 +666,7 @@ export const layer = Layer.effect(
       snapshot,
       respond,
       reset,
+      removeSavedApproval,
       setCredential,
       removeCredential,
       events: Stream.unwrap(

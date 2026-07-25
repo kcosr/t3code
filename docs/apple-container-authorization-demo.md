@@ -35,7 +35,9 @@ translates the cwd sent in Codex's post-launch `thread/start` request; without
 that second translation Codex would change back to a macOS `/Users/...` path
 after the wrapper had correctly started it under `/home/...`. The wrapper
 explicitly sets the Linux `HOME`, `PATH`, and `SHELL` rather than inheriting
-their macOS values.
+their macOS values. Codex text-generation helpers also place their temporary
+schema, output, and copied attachment files in the shared mount so the host
+server and container process can access the same bytes.
 
 ## ACL authorization provider
 

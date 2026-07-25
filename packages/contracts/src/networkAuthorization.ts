@@ -71,6 +71,12 @@ export const NetworkAuthorizationResetInput = Schema.Struct({
 });
 export type NetworkAuthorizationResetInput = typeof NetworkAuthorizationResetInput.Type;
 
+export const NetworkAuthorizationRemoveSavedApprovalInput = Schema.Struct({
+  decisionKey: TrimmedNonEmptyString,
+});
+export type NetworkAuthorizationRemoveSavedApprovalInput =
+  typeof NetworkAuthorizationRemoveSavedApprovalInput.Type;
+
 export const NetworkAuthorizationSetCredentialInput = Schema.Struct({
   credentialId: NetworkAuthorizationCredentialId,
   secret: Schema.String,

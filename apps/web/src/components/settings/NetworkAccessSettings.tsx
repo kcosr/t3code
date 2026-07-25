@@ -31,6 +31,10 @@ export function NetworkAccessSettings() {
     networkAuthorizationEnvironment.reset,
     "network authorization reset",
   );
+  const removeSavedApproval = useAtomCommand(
+    networkAuthorizationEnvironment.removeSavedApproval,
+    "saved network approval removal",
+  );
   const setCredential = useAtomCommand(
     networkAuthorizationEnvironment.setCredential,
     "GitHub credential save",
@@ -56,6 +60,11 @@ export function NetworkAccessSettings() {
   const clear = (scope: "saved" | "history" | "all") => {
     if (environmentId === null) return;
     void reset({ environmentId, input: { scope } });
+  };
+
+  const removeApproval = (decisionKey: string) => {
+    if (environmentId === null) return;
+    void removeSavedApproval({ environmentId, input: { decisionKey } });
   };
 
   const canAllow = (credentialId: "github" | null) =>
@@ -260,8 +269,18 @@ export function NetworkAccessSettings() {
                     <div className="text-sm font-medium">{approval.origin}</div>
                     <div className="text-xs text-muted-foreground">{approval.ruleId}</div>
                   </div>
-                  <div className="text-xs text-muted-foreground">
-                    {new Date(approval.createdAt).toLocaleString()}
+                  <div className="flex items-center gap-2">
+                    <div className="text-xs text-muted-foreground">
+                      {new Date(approval.createdAt).toLocaleString()}
+                    </div>
+                    <Button
+                      aria-label={`Remove saved approval for ${approval.origin}`}
+                      size="icon-xs"
+                      variant="ghost"
+                      onClick={() => removeApproval(approval.decisionKey)}
+                    >
+                      <Trash2Icon className="size-3.5" />
+                    </Button>
                   </div>
                 </div>
               ))}
