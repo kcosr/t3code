@@ -183,6 +183,13 @@ export function AdaptiveWorkspaceLayout(props: {
   readonly children: ReactNode;
   readonly pathname: string;
 }) {
+  return <AdaptiveWorkspaceLayoutContent {...props} />;
+}
+
+function AdaptiveWorkspaceLayoutContent(props: {
+  readonly children: ReactNode;
+  readonly pathname: string;
+}) {
   const { width, height } = useWindowDimensions();
   const pathname = props.pathname;
   const navigation = useNavigation();

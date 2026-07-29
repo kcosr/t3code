@@ -1,10 +1,12 @@
-import type { Socket } from "node:net";
+import type * as NodeNet from "node:net";
 
 import { NodeWS } from "@effect/platform-node/NodeSocket";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -49,7 +51,7 @@ const socketError = (operation: string, cause: unknown) =>
   });
 
 const enableTcpKeepAlive = (socket: NodeWS.WebSocket): void => {
-  const tcp = (socket as NodeWS.WebSocket & { _socket?: Socket | null })._socket;
+  const tcp = (socket as NodeWS.WebSocket & { _socket?: NodeNet.Socket | null })._socket;
   if (!tcp || typeof tcp.setKeepAlive !== "function") {
     return;
   }
@@ -60,24 +62,32 @@ const enableTcpKeepAlive = (socket: NodeWS.WebSocket): void => {
   }
 };
 
-const startPingLoop = (socket: NodeWS.WebSocket): (() => void) => {
-  const timer = setInterval(() => {
-    if (socket.readyState !== NodeWS.WebSocket.OPEN) {
-      return;
-    }
-    try {
-      socket.ping();
-    } catch {
-      // Ignore transient send failures; close/error handlers own session fate.
-    }
-  }, SIDEBAND_WS_PING_INTERVAL_MS);
-  if (typeof timer.unref === "function") {
-    timer.unref();
-  }
-  return () => {
-    clearInterval(timer);
-  };
-};
+const startPingLoop = (socket: NodeWS.WebSocket) =>
+  Effect.gen(function* () {
+    let running = true;
+    const pingWhileOpen = Effect.sync(() => {
+      if (!running || socket.readyState !== NodeWS.WebSocket.OPEN) {
+        return false;
+      }
+      try {
+        socket.ping();
+      } catch {
+        // Ignore transient send failures; close/error handlers own session fate.
+      }
+      return true;
+    });
+    yield* Effect.forkScoped(
+      pingWhileOpen.pipe(
+        Effect.repeat({
+          while: (keepRunning) => keepRunning,
+          schedule: Schedule.spaced(Duration.millis(SIDEBAND_WS_PING_INTERVAL_MS)),
+        }),
+      ),
+    );
+    return () => {
+      running = false;
+    };
+  });
 
 const connect: OpenAiRealtimeSocketShape["connect"] = Effect.fn("OpenAiRealtimeSocket.connect")(
   function* (input) {
@@ -118,7 +128,7 @@ const connect: OpenAiRealtimeSocketShape["connect"] = Effect.fn("OpenAiRealtimeS
     );
 
     enableTcpKeepAlive(socket);
-    stopPingLoop = startPingLoop(socket);
+    stopPingLoop = yield* startPingLoop(socket);
 
     const publish = (event: OpenAiRealtimeSocketEvent) => void Queue.offerUnsafe(events, event);
     socket.on("message", (data) => publish({ type: "message", data: data.toString() }));

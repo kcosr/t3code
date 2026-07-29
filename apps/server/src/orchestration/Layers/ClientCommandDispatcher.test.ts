@@ -47,6 +47,8 @@ function threadShell(sessionStatus: OrchestrationThreadShell["session"] = null) 
     createdAt,
     updatedAt: createdAt,
     archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
     session: sessionStatus,
     latestUserMessageAt: null,
     hasPendingApprovals: false,

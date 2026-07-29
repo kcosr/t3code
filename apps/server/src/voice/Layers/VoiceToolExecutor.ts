@@ -394,6 +394,7 @@ const PersistedTerminalResult = Schema.Struct({
 const decodePersistedTerminalResult = Schema.decodeUnknownOption(
   Schema.fromJsonString(PersistedTerminalResult),
 );
+const isVoiceError = Schema.is(VoiceError);
 
 const schemaErrorDetail = (error: unknown): string => {
   if (Schema.isSchemaError(error)) {
@@ -407,7 +408,7 @@ const schemaErrorDetail = (error: unknown): string => {
 
 /** Prefer VoiceError.detail so tool outputs expose the schema issue, not the tagged wrapper. */
 const toolFailureDetail = (cause: unknown): string => {
-  if (cause instanceof VoiceError) {
+  if (isVoiceError(cause)) {
     return cause.detail;
   }
   if (cause instanceof Error && cause.message.length > 0) {

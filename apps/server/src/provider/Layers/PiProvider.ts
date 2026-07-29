@@ -7,7 +7,6 @@
 import {
   type ModelCapabilities,
   type PiSettings,
-  ProviderDriverKind,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -34,7 +33,6 @@ import {
 import { extractPiVersion, isSupportedPiVersion, PI_COMPATIBILITY } from "../pi/version.ts";
 import { buildPiEnvironment, makePiSessionRuntime } from "./PiSessionRuntime.ts";
 
-const PROVIDER = ProviderDriverKind.make("piAgent");
 const PI_PRESENTATION = {
   displayName: "Pi",
   badgeLabel: "Early Access",
@@ -103,7 +101,7 @@ function piModelsFromSettings(
   customModels: ReadonlyArray<string> | undefined,
   discovered: ReadonlyArray<ServerProviderModel> = [],
 ): ReadonlyArray<ServerProviderModel> {
-  return providerModelsFromSettings(discovered, PROVIDER, customModels ?? [], EMPTY_CAPABILITIES);
+  return providerModelsFromSettings(discovered, customModels ?? [], EMPTY_CAPABILITIES);
 }
 
 export function buildInitialPiProviderSnapshot(

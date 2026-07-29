@@ -54,6 +54,8 @@ import Migration0038 from "./Migrations/038_VoiceConversationLastCallAt.ts";
 import Migration0039 from "./Migrations/039_ThreadMessageHistorySearch.ts";
 import Migration0040 from "./Migrations/040_VoiceEntryHistorySearch.ts";
 import Migration0057 from "./Migrations/057_AuthSessionParent.ts";
+import Migration0058 from "./Migrations/058_ProjectionThreadsSettled.ts";
+import Migration0059 from "./Migrations/059_ProjectionThreadsSnoozed.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -107,6 +109,8 @@ export const migrationEntries = [
   [39, "ThreadMessageHistorySearch", Migration0039],
   [40, "VoiceEntryHistorySearch", Migration0040],
   [57, "AuthSessionParent", Migration0057],
+  [58, "ProjectionThreadsSettled", Migration0058],
+  [59, "ProjectionThreadsSnoozed", Migration0059],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>
@@ -141,15 +145,11 @@ export interface RunMigrationsOptions {
 export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
-  yield* Effect.log(
-    toMigrationInclusive === undefined
-      ? "Running all migrations..."
-      : `Running migrations 1 through ${toMigrationInclusive}...`,
-  );
   const executedMigrations = yield* run({ loader: makeMigrationLoader(toMigrationInclusive) });
-  yield* Effect.log("Migrations ran successfully").pipe(
-    Effect.annotateLogs({ migrations: executedMigrations.map(([id, name]) => `${id}_${name}`) }),
-  );
+  const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
+  yield* migrations.length === 0
+    ? Effect.logDebug("Database schema is current")
+    : Effect.log("Migrations ran successfully").pipe(Effect.annotateLogs({ migrations }));
   return executedMigrations;
 });
 
